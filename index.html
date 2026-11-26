@@ -447,12 +447,12 @@ td.map-cell.none{opacity:.3;}
 
       <h2 class="section-title"><i data-lucide="chart-column"></i>Consumo</h2>
       <div class="row2">
-        <div class="panel" style="height:320px;"><div class="panel-head"><span class="panel-title">Consumo por material</span><span class="panel-sub">Quantidade total no período</span></div><div class="chart-wrap"><canvas id="mc-top" role="img" aria-label="Consumo por material"></canvas></div></div>
+        <div class="panel" style="height:320px;"><div class="panel-head"><span class="panel-title">Consumo por material</span><span class="panel-sub">Lançamentos no período, sem itens só transportados</span></div><div class="chart-wrap"><canvas id="mc-top" role="img" aria-label="Consumo por material"></canvas></div></div>
         <div class="panel" style="height:320px;"><div class="panel-head"><span class="panel-title">Tipos de serviço</span><span class="panel-sub">Número de obras</span></div><div class="chart-wrap"><canvas id="mc-tipos" role="img" aria-label="Obras por tipo de serviço"></canvas></div></div>
       </div>
       <div class="row3">
         <div class="panel" style="height:290px;"><div class="panel-head"><span class="panel-title">Tamanho das equipes</span><span class="panel-sub">Colaboradores por registro</span></div><div class="chart-wrap"><canvas id="mc-colab" role="img" aria-label="Tamanho das equipes"></canvas></div></div>
-        <div class="panel" style="height:290px;"><div class="panel-head"><span class="panel-title" id="mc-daily-title">Evolução</span><span class="panel-sub">5 materiais mais usados</span></div><div class="chart-wrap"><canvas id="mc-daily" role="img" aria-label="Evolução do consumo dos 5 materiais mais usados"></canvas></div></div>
+        <div class="panel" style="height:290px;"><div class="panel-head"><span class="panel-title" id="mc-daily-title">Evolução</span><span class="panel-sub">Lançamentos dos 5 materiais mais usados</span></div><div class="chart-wrap"><canvas id="mc-daily" role="img" aria-label="Evolução do consumo dos 5 materiais mais usados"></canvas></div></div>
       </div>
       <div class="panel" style="height:280px;">
         <div class="panel-head"><span class="panel-title">Comparativo mensal</span><span class="panel-sub">Serviços e lançamentos de materiais nos últimos 3 meses</span></div>
@@ -715,7 +715,7 @@ function parseQtd(s){
   return parseFloat(s)||0;
 }
 function normMat(m){
-  if(!m)return'';
+  if(!m||/^[\s\-–—]*$/.test(m))return''; // "-" = ficha sem material anotado
   const MAP={'areia grossa':'Areia Grossa','cimento':'Cimento','grelha':'Grelha','brita':'Brita','bloquetes':'Bloquetes','trilho':'Trilho','cascalho de bica':'Cascalho de Bica','terra compactável':'Terra Compactável','manilha 40':'Manilha 40','quadro':'Quadro','pedras':'Pedras','retroescavadeira':'Retroescavadeira','caminhão bascula':'Caminhão Bascula','perfil':'Perfil','meio-fio':'Meio-fio',
     // Variações de nome usadas nas fichas
     'areia':'Areia Grossa','bloquete':'Bloquetes','grelhas':'Grelha','quadros':'Quadro','trilhos':'Trilho','terra':'Terra Compactável','terra compactavel':'Terra Compactável',
@@ -723,6 +723,11 @@ function normMat(m){
     'tampão':'Tampão','tampao':'Tampão','tampão de ferro':'Tampão','tampão de ferro fundido':'Tampão','manilha':'Manilha 40','meio fio':'Meio-fio'};
   return MAP[m.trim().toLowerCase()]||(m.charAt(0).toUpperCase()+m.slice(1).toLowerCase());
 }
+// Itens só transportados (eventos, mutirões): não são gastos e ficam fora dos gráficos de consumo
+const ITENS_TRANSPORTE=new Set(['Cadeiras','Cadeira','Mesas','Mesa','Tendas','Tenda','Toldo','Toldos','Tablado','Tablados']);
+const ehTransporte=m=>ITENS_TRANSPORTE.has(m.material)||/^(transporte|montagem de tenda)/i.test(String(m.tipo||'').trim());
+// Lançamentos de material gasto de fato
+const consumo=mats=>mats.filter(m=>m.material&&!m.transporte);
 function normType(t){
   t=t.trim().replace(/\.$/,'');const l=t.toLowerCase();
   if(l.includes('grelha')&&l.includes('trilho'))return'Grelha p/ trilho';
@@ -840,6 +845,7 @@ async function loadData(){
   const matRows=csvToObjects(csvMat);
   const materials=matRows.map(r=>({date:parseDMY(col(r,'Data')),material:normMat(col(r,'Material')),qtd:parseQtd(col(r,'Quantidade')),un:col(r,'Unidade'),tipo:col(r,'Tipo de serviço')})).filter(r=>r.material&&r.date);
   const matFull=matRows.map(r=>({date:parseDMY(col(r,'Data')),local:col(r,'Local').toLowerCase().replace(/(?:^|\s)\S/g,c=>c.toUpperCase()),tipo:col(r,'Tipo de serviço'),material:normMat(col(r,'Material')),rawMat:col(r,'Material'),qtd:parseQtd(col(r,'Quantidade')),rawQtd:col(r,'Quantidade'),un:col(r,'Unidade'),obs:col(r,'Observação'),colab:parseInt(col(r,'Colaboradores envolvidos'))||0})).filter(r=>r.date);
+  matFull.forEach(m=>{m.transporte=ehTransporte(m);});
 
   // PREÇOS — aba opcional, usa padrões se não existir
   resetPrices();
@@ -1285,7 +1291,7 @@ function exportServices(){
 // Lançamentos sem conversão possível (ex.: "viagem" para preço por hora) ficam fora do total e são avisados.
 function calcCusto(mats){
   const byMat={},skipped={};
-  mats.filter(m=>m.material).forEach(m=>{
+  consumo(mats).forEach(m=>{
     m=equipmentUse(m);
     const price=UNIT_PRICES[m.material];if(!price)return;
     const pu=PRICE_UNIT[m.material]||'un';
@@ -1319,7 +1325,7 @@ function applyMatSearch(mats){
   return mats.filter(m=>{const mq=!q||[m.local,m.tipo,m.material,m.obs].join(' ').toLowerCase().includes(q);return mq&&(!mat||m.material===mat)&&(!cl||String(m.colab)===cl);});
 }
 function updateMKPIs(mats){
-  const uniqMats=new Set(mats.filter(m=>m.material).map(m=>m.material)).size;
+  const uniqMats=new Set(consumo(mats).map(m=>m.material)).size;
   const uniqObras=new Set(mats.map(m=>`${fmtKey(m.date)}||${m.local}||${m.tipo}`)).size;
   const uniqDays=new Set(mats.map(m=>fmtKey(m.date)).filter(Boolean)).size;
   document.getElementById('mk-total').textContent=mats.length.toLocaleString('pt-BR');
@@ -1327,11 +1333,20 @@ function updateMKPIs(mats){
   document.getElementById('mk-obras').textContent=uniqObras;
   document.getElementById('mk-dias').textContent=uniqDays;
 }
+// Soma das quantidades de um material, separada por unidade: "12 carrinhos e 3 latas" não vira "15"
+function totaisPorUnidade(mats){
+  const t={};mats.forEach(m=>{const u=String(m.un||'').trim().toLowerCase()||'sem unidade';t[u]=(t[u]||0)+m.qtd;});
+  return Object.entries(t).map(([u,q])=>`${q.toLocaleString('pt-BR',{maximumFractionDigits:2})} ${u}`).join(' + ');
+}
+// Os materiais são comparados pelo número de lançamentos: somar quantidades mistura unidades
+// (140 cadeiras passariam na frente de 64 sacos de cimento)
+function rankMateriais(mats){
+  const cnt={};consumo(mats).forEach(m=>{cnt[m.material]=(cnt[m.material]||0)+1;});
+  return Object.entries(cnt).sort((a,b)=>b[1]-a[1]);
+}
 function mkMatTop(mats){
-  const cnt={};mats.filter(m=>m.material).forEach(m=>{cnt[m.material]=(cnt[m.material]||0)+m.qtd;});
-  const un={};mats.forEach(m=>{if(m.material&&!un[m.material])un[m.material]=m.un;});
-  const sorted=Object.entries(cnt).sort((a,b)=>b[1]-a[1]).slice(0,10).map(([k,v])=>[k,+v.toFixed(1)]);
-  hBar('mc-top',sorted,{fmtV:v=>v.toLocaleString('pt-BR',{maximumFractionDigits:1}),tip:x=>`${x.raw.toLocaleString('pt-BR')} ${un[x.label]||''}`.trim()});
+  const sorted=rankMateriais(mats).slice(0,10);
+  hBar('mc-top',sorted,{tip:x=>`${pl(x.raw,'lançamento','lançamentos')} · ${totaisPorUnidade(consumo(mats).filter(m=>m.material===x.label))}`});
 }
 function mkMatTipos(mats){
   const jobs={};mats.forEach(m=>{const key=`${fmtKey(m.date)}||${m.local}||${m.tipo}`;if(!jobs[key])jobs[key]=normType(m.tipo)||m.tipo;});
@@ -1351,14 +1366,14 @@ function mkMatColab(mats){
 }
 function mkMatDaily(mats){
   const c=T();
-  const cnt={};mats.filter(m=>m.material).forEach(m=>{cnt[m.material]=(cnt[m.material]||0)+m.qtd;});
-  const top5=Object.entries(cnt).sort((a,b)=>b[1]-a[1]).slice(0,5).map(([k])=>k);
+  mats=consumo(mats);
+  const top5=rankMateriais(mats).slice(0,5).map(([k])=>k);
   const b=buckets(mats.filter(m=>top5.includes(m.material)));
   document.getElementById('mc-daily-title').textContent=b.mode==='week'?'Consumo por semana':'Consumo por dia';
-  const datasets=top5.map((mat,i)=>{const vals=b.keys.map(()=>0);mats.filter(m=>m.material===mat).forEach(m=>{const j=b.index(m.date);if(j>=0&&j<vals.length)vals[j]+=m.qtd;});
-    return{label:mat,data:vals.map(v=>+v.toFixed(1)),backgroundColor:c.s[i],borderColor:c.s1,borderWidth:{top:2},borderSkipped:false,maxBarThickness:28};});
+  const datasets=top5.map((mat,i)=>{const vals=b.keys.map(()=>0);mats.filter(m=>m.material===mat).forEach(m=>{const j=b.index(m.date);if(j>=0&&j<vals.length)vals[j]++;});
+    return{label:mat,data:vals,backgroundColor:c.s[i],borderColor:c.s1,borderWidth:{top:2},borderSkipped:false,maxBarThickness:28};});
   mkChart('mc-daily',{type:'bar',data:{labels:b.labels,datasets},options:{responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},
-    plugins:{legend:{position:'bottom',labels:{padding:10,boxWidth:10,boxHeight:10,usePointStyle:true,pointStyle:'circle',font:{size:11}}},tooltip:{displayColors:true,boxPadding:4,callbacks:{title:x=>b.tips[x[0].dataIndex]}}},
+    plugins:{legend:{position:'bottom',labels:{padding:10,boxWidth:10,boxHeight:10,usePointStyle:true,pointStyle:'circle',font:{size:11}}},tooltip:{displayColors:true,boxPadding:4,callbacks:{title:x=>b.tips[x[0].dataIndex],label:x=>`${x.dataset.label}: ${pl(x.raw,'lançamento','lançamentos')}`}}},
     scales:{x:{stacked:true,grid:{display:false},border:{display:false},ticks:{color:c.t3,maxRotation:0,autoSkipPadding:12}},y:{stacked:true,grid:{color:c.grid},border:{display:false},beginAtZero:true,ticks:{color:c.t3,maxTicksLimit:5}}}}});
 }
 function mkComparativo(){
